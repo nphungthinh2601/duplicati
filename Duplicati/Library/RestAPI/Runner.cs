@@ -468,14 +468,14 @@ namespace Duplicati.Server
         /// </summary>
         /// <param name="databaseConnection">The database connection</param>
         /// <param name="task">The task that is about to run</param>
+        /// <exception cref="UserInformationException">The backup was deleted while the task waited.</exception>
         public static void ReloadBackup(Connection databaseConnection, IQueuedTask task)
         {
             if (task is not RunnerData { Backup.IsTemporary: false } data || data.Operation == DuplicatiOperation.Delete)
                 return;
 
-            var current = databaseConnection.GetBackup(data.Backup.ID!); // A stored backup has an ID
-            if (current == null)
-                return;
+            var current = databaseConnection.GetBackup(data.Backup.ID!) // A stored backup has an ID
+                ?? throw new UserInformationException($"The backup {data.Backup.Name} was deleted before the task started", "BackupDeletedBeforeTaskStarted");
 
             // The versions and files of these tasks were chosen from the old destination and database
             if (data.Operation is DuplicatiOperation.DeleteVersions or DuplicatiOperation.PurgeFiles or DuplicatiOperation.SetVersionLabel or DuplicatiOperation.Restore or DuplicatiOperation.RestoreControlFiles
@@ -485,17 +485,6 @@ namespace Duplicati.Server
             EnsureOperationIsSupported(data.Operation, current);
             data.Backup = current;
         }
-
-        /// <summary>
-        /// Checks if the backup of a queued task was deleted while the task waited
-        /// </summary>
-        /// <param name="databaseConnection">The database connection</param>
-        /// <param name="task">The task that is about to run</param>
-        /// <returns><c>true</c> if the task has nothing to run on, <c>false</c> otherwise</returns>
-        public static bool IsBackupDeleted(Connection databaseConnection, IQueuedTask task)
-            => task is RunnerData { Backup: { IsTemporary: false, ID: { Length: > 0 } id } } data
-                && data.Operation != DuplicatiOperation.Delete
-                && databaseConnection.GetBackup(id) == null;
 
         /// <summary>
         /// The settings of a delete task, which are read by the task and not passed to the engine

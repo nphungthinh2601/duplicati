@@ -64,9 +64,10 @@ public partial class ServerApiIntegrationTests
             (await httpClient.PostAsync($"/api/v1/task/{deleteId}/move?position=0", null).ConfigureAwait(false)).EnsureSuccessStatusCode();
 
             (await httpClient.PostAsync("/api/v1/serverstate/resume", null).ConfigureAwait(false)).EnsureSuccessStatusCode();
-            await WaitForTaskCompletionAsync(httpClient, taskId).ConfigureAwait(false);
+            var state = await WaitForTaskToFinishAsync(httpClient, taskId).ConfigureAwait(false);
 
-            Assert.That((await GetTaskStateAsync(httpClient, taskId).ConfigureAwait(false)).ErrorMessage, Is.Null.Or.Empty);
+            Assert.That(state.Status, Is.EqualTo("Failed"));
+            Assert.That(state.ErrorMessage, Does.Contain("was deleted before the task started"));
             Assert.That(Directory.Exists(target) ? Directory.GetFiles(target) : [], Is.Empty, "The task wrote to the destination");
         }).ConfigureAwait(false);
     }
