@@ -1,0 +1,103 @@
+diff --git a/Duplicati/Library/Backend/SSHv2/SSHv2Backend.cs b/Duplicati/Library/Backend/SSHv2/SSHv2Backend.cs
+index 1f7c48a5..07b8dfd7 100644
+--- a/Duplicati/Library/Backend/SSHv2/SSHv2Backend.cs
++++ b/Duplicati/Library/Backend/SSHv2/SSHv2Backend.cs
+@@ -698,6 +698,7 @@ private static async Task AddKeysToAgent(IEnumerable<string> keyPaths, bool useA
+         /// <param name="connection">The connection</param>
+         /// <param name="cancelToken">The cancellation token</param>
+         /// <exception cref="FolderMissingException">The server answered that it cannot open the folder, for another reason than the permissions</exception>
++        /// <exception cref="FolderAccessDeniedException">The server refused the access to the folder</exception>
+         internal async Task SetWorkingDirectory(ISftpClient connection, CancellationToken cancelToken)
+         {
+             if (string.IsNullOrEmpty(m_path))
+@@ -717,8 +718,8 @@ internal async Task SetWorkingDirectory(ISftpClient connection, CancellationToke
+             }
+             catch (SftpPermissionDeniedException ex)
+             {
+-                throw new UserInformationException(
+-                    Strings.SSHv2Backend.FolderNotFoundManagedError(m_path, ex.Message), "SSHFolderPermissionDenied", ex);
++                throw new FolderAccessDeniedException(
++                    Strings.SSHv2Backend.FolderNotFoundManagedError(m_path, ex.Message), ex);
+             }
+             catch (SftpException ex)
+             {
+diff --git a/Duplicati/Library/Interface/CustomExceptions.cs b/Duplicati/Library/Interface/CustomExceptions.cs
+index 93422619..47071e09 100644
+--- a/Duplicati/Library/Interface/CustomExceptions.cs
++++ b/Duplicati/Library/Interface/CustomExceptions.cs
+@@ -75,6 +75,22 @@ public FolderMissingException(string message, Exception innerException)
+         { }
+     }
+ 
++    /// <summary>
++    /// An exception indicating that the destination refused the access to the requested folder
++    /// </summary>
++    [Serializable]
++    public class FolderAccessDeniedException : UserInformationException
++    {
++        /// <summary>
++        /// Creates a new exception
++        /// </summary>
++        /// <param name="message">The message to show, with the name of the folder</param>
++        /// <param name="innerException">The error of the destination</param>
++        public FolderAccessDeniedException(string message, Exception innerException)
++            : base(message, "FolderAccessDenied", innerException)
++        { }
++    }
++
+     /// <summary>
+     /// An exception indicating that the requested folder is missing
+     /// </summary>
+diff --git a/Duplicati/Library/Main/Backend/BackendManager.Handler.cs b/Duplicati/Library/Main/Backend/BackendManager.Handler.cs
+index 1966b325..94756725 100644
+--- a/Duplicati/Library/Main/Backend/BackendManager.Handler.cs
++++ b/Duplicati/Library/Main/Backend/BackendManager.Handler.cs
+@@ -489,8 +489,10 @@ private async Task ExecuteWithRetryAsync(PendingOperationBase op, CancellationTo
+                     // Object locking or hard links being unavailable is a permanent condition, so retrying cannot help
+                     // A file that is refused for not being encrypted is refused by its name, which stays the same
+                     // A link whose source file is gone will not appear by waiting; the caller uploads the file instead
++                    // A folder that was never open to us will not open by waiting either
+                     if (Library.Utility.ExceptionExtensions.FlattenException(ex).Any(x => x is ObjectLockNotSupportedException or HardLinkNotSupportedException or GetOperation.UnencryptedRemoteFileException
+-                        || (op is CreateHardLinkOperation && x is FileMissingException or System.IO.FileNotFoundException)))
++                        || (op is CreateHardLinkOperation && x is FileMissingException or System.IO.FileNotFoundException)
++                        || (x is FolderAccessDeniedException && !(anyDownloaded || anyUploaded || anyListed))))
+                     {
+                         context.Statwriter.SendEvent(op.Operation, BackendEventType.Failed, op.RemoteFilename, op.Size);
+                         break;
+diff --git a/Duplicati/Library/Main/Operation/RestoreHandler.cs b/Duplicati/Library/Main/Operation/RestoreHandler.cs
+index ad9e822f..2c7ebcc3 100644
+--- a/Duplicati/Library/Main/Operation/RestoreHandler.cs
++++ b/Duplicati/Library/Main/Operation/RestoreHandler.cs
+@@ -80,8 +80,8 @@ public RestoreHandler(Options options, RestoreResults result)
+         /// <summary>
+         /// Lists the destination once, without retries, so that a destination folder that is not
+         /// there is reported before the restore starts. The remote operations of the restore are
+-        /// retried with a delay, which would report it only after every retry. Only a missing
+-        /// folder is reported here: other errors, and a folder that goes missing during the
++        /// retried with a delay, which would report it only after every retry. Only a folder that
++        /// is missing or refused is reported here: other errors, and a folder that goes missing during the
+         /// restore, are left to those retries.
+         /// </summary>
+         /// <param name="backendUrl">The destination URL</param>
+@@ -100,7 +100,7 @@ private async Task CheckDestinationFolderAsync(string backendUrl, CancellationTo
+             }
+             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+             {
+-                if (ExceptionExtensions.FlattenException(ex).Any(x => x is FolderMissingException))
++                if (ExceptionExtensions.FlattenException(ex).Any(x => x is FolderMissingException or FolderAccessDeniedException))
+                     throw;
+ 
+                 Logging.Log.WriteVerboseMessage(LOGTAG, "DestinationCheckFailed", "Could not list the destination before the restore, continuing: {0}", ex.Message);
+diff --git a/Duplicati/UnitTest/SshFolderErrorTests.cs b/Duplicati/UnitTest/SshFolderErrorTests.cs
+index 471106a8..20c49a02 100644
+--- a/Duplicati/UnitTest/SshFolderErrorTests.cs
++++ b/Duplicati/UnitTest/SshFolderErrorTests.cs
+@@ -82,7 +82,7 @@ public void AFolderWithoutPermissionIsNotMissing()
+     {
+         var ex = Catch(new SftpPermissionDeniedException("Permission denied"));
+ 
+-        Assert.That(ex, Is.TypeOf<UserInformationException>());
++        Assert.That(ex, Is.TypeOf<FolderAccessDeniedException>());
+         Assert.That(ex.Message, Does.Contain("folder").And.Contain("Permission denied"));
+     }
+ 
