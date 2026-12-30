@@ -2,7 +2,10 @@ param([string]$Cli)
 $Cli = (Resolve-Path $Cli).Path
 $work = Join-Path $env:RUNNER_TEMP 'usn'
 "Elevated: " + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-fsutil usn queryjournal (Split-Path $work -Qualifier)
+# The drive of the runner has no journal, and without one every backup scans all files
+$drive = Split-Path $work -Qualifier
+fsutil usn createjournal m=33554432 a=4194304 $drive
+fsutil usn queryjournal $drive
 
 function Backup([string]$name, [string[]]$extra) {
     "--- backup: $name"

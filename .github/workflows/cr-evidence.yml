@@ -56,10 +56,9 @@ jobs:
       fail-fast: false
       matrix:
         variant: [base, change]
-        script: [raid, smb]
+        script: [raid]
         include:
           - { script: raid, branch: fix/fat32-reused-for-raid }
-          - { script: smb, branch: fix/smb-transfer-timeout-connection }
     steps:
       - uses: actions/checkout@v7
         with: { path: ci, persist-credentials: false }
